@@ -12,6 +12,15 @@
       "zh-Hans",
     ],
   },
+  "packages": [
+    {
+      "kind": "remote",
+      "repository": "https://github.com/apple/swift-atomics",
+      "version": {
+        "up-to-next-major-version": "1.2.0",
+      },
+    },
+  ],
   "files": [
     { "kind": "folder", "path": "SideCast", "target-membership": [ "SideCast" ] },
     { "kind": "folder", "path": "Driver/Source", "target-membership": [ "SideCastAudioDriver" ] },
@@ -67,9 +76,6 @@
       "id": "BFECF87430B45DE400931585",
       "product": "Products/SideCast.app",
       "product-type": "application",
-      "package-product-members": [
-        { "package": "swift-atomics", "product-name": "Atomics", "build-phase": { "target": "SideCast", "build-phase": "frameworks" } },
-      ],
       "dependencies": [
         { "target": "SideCastAudioDriver", "platforms": [ "macos" ] },
       ],
@@ -94,6 +100,13 @@
           ],
           "shell": "/bin/sh",
           "script": "\"$SRCROOT/Driver/Installer/build-packages.sh\"\n",
+        },
+      ],
+      "package-product-members": [
+        {
+          "package": "swift-atomics",
+          "product-name": "Atomics",
+          "build-phase": { "build-phase": "frameworks" },
         },
       ],
       "build-settings": {
@@ -132,7 +145,7 @@
         "LD_RUNPATH_SEARCH_PATHS": "@executable_path/Frameworks",
         "LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]": "@executable_path/../Frameworks",
         "MACOSX_DEPLOYMENT_TARGET": "27.0",
-        "MARKETING_VERSION": "1.0",
+        "MARKETING_VERSION": "0.1.0",
         "PRODUCT_BUNDLE_IDENTIFIER": "com.imarkr.SideCast",
         "PRODUCT_NAME": "$(TARGET_NAME)",
         "REGISTER_APP_GROUPS": "YES",
@@ -169,7 +182,7 @@
         "GENERATE_INFOPLIST_FILE": "YES",
         "IPHONEOS_DEPLOYMENT_TARGET": "17.0",
         "MACOSX_DEPLOYMENT_TARGET": "27.0",
-        "MARKETING_VERSION": "1.0",
+        "MARKETING_VERSION": "0.1.0",
         "PRODUCT_BUNDLE_IDENTIFIER": "com.imarkr.SideCastTests",
         "PRODUCT_NAME": "$(TARGET_NAME)",
         "SDKROOT": "auto",
@@ -204,7 +217,7 @@
         "GENERATE_INFOPLIST_FILE": "YES",
         "IPHONEOS_DEPLOYMENT_TARGET": "17.0",
         "MACOSX_DEPLOYMENT_TARGET": "27.0",
-        "MARKETING_VERSION": "1.0",
+        "MARKETING_VERSION": "0.1.0",
         "PRODUCT_BUNDLE_IDENTIFIER": "com.imarkr.SideCastUITests",
         "PRODUCT_NAME": "$(TARGET_NAME)",
         "SDKROOT": "auto",
@@ -291,9 +304,6 @@
     "SWIFT_COMPILATION_MODE[config=Release]": "wholemodule",
     "SWIFT_OPTIMIZATION_LEVEL[config=Debug]": "-Onone",
   },
-  "packages": [
-    { "kind": "remote", "repository": "https://github.com/apple/swift-atomics", "version": { "up-to-next-major-version": "1.2.0" } },
-  ],
   "last-upgrade": "27.2",
   "last-swift-update": "27.2",
 }
