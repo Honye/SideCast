@@ -7,14 +7,14 @@
 //
 
 import Foundation
-import Synchronization
+import Atomics
 
 nonisolated final class FloatRingBuffer: @unchecked Sendable {
     let capacity: Int
     private let mask: Int
     private let storage: UnsafeMutablePointer<Float>
-    private let writeCount = Atomic<Int>(0)
-    private let readCount = Atomic<Int>(0)
+    private let writeCount = ManagedAtomic<Int>(0)
+    private let readCount = ManagedAtomic<Int>(0)
 
     /// - Parameter capacity: rounded up to a power of two.
     init(capacity: Int) {

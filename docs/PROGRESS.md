@@ -34,6 +34,15 @@
 
 ## 更新日志
 
+### 2026-12-02 · iPhone / iPad 最低系统降到 iOS 17
+- **按你的确认**：只降 iOS / iPadOS（17.0）；visionOS、macOS 仍为 27。
+- **原子计数**：系统自带的 `Atomic`（Synchronization）要 iOS 18，改用 Apple 开源的 [swift-atomics](https://github.com/apple/swift-atomics)（`ManagedAtomic`，1.2.0 起，当前解析为 1.3.1）。音频环形缓冲仍然无锁，内存顺序不变。只为 Mac 编译的两个文件（`RemoteAudioStream`、`AudioCapturePermissionProbe`）继续用 `Atomic`。
+- **iOS 27 才有的音频接口**：`connectNode` 在旧系统改用 `connect`；中断后恢复播放在旧系统改为监听 `interruptionNotification`（结束且带「应恢复」时重启引擎），iOS 27 起仍用 `resumptionRecommendationNotification`。
+- **镜像显示接口**：新接口只在 27 上有，最低支持 17 后旧接口必须保留（iOS 编译不再有「过时」警告；Mac / Vision Pro 仍有）。
+- **项目文件**：新格式的 `project.xcproj` 里，包写在顶层 `packages`，链接写在目标的 `package-product-members`。
+- **实测**：iOS / Mac / Vision Pro 三个平台编译通过；Mac 上 94 个单元测试全部通过；iPad Pro 13 寸模拟器（iOS 26.5）启动正常、界面正常。
+  - 未实测：iOS 17 本身（本机没有 iOS 17 模拟器）；旧系统上连接 Mac 后的播放与来电中断恢复。
+
 ### 2026-11-25 · 触控板方式的触控控制（FR-TOUCH-07）
 - **按你的确认**：iPad / iPhone / Vision Pro 上新增「触控板」方式并设为默认，原来指针跟随手指的方式保留为「直接触控」，在镜像控制条的触控控制开关下方切换，每台设备各自记住。
 - **触控板手势**：任意位置单指滑动移动指针（慢速 1:1，快速最多约 2.5 倍）；轻点 = 在指针处单击，连续轻点为双击；长按约 0.4 秒（iPhone / iPad 有触感反馈）后滑动 = 拖动；双指轻点 = 右键；双指滑动 = 滚动。

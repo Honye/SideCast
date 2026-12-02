@@ -9,7 +9,7 @@ import CryptoKit
 import Foundation
 import Network
 import os
-import Synchronization
+import Atomics
 
 nonisolated enum VideoStreamParameters {
     static func tcp(interface: NWInterface? = nil) -> NWParameters {
@@ -31,8 +31,8 @@ nonisolated final class VideoStreamSender: @unchecked Sendable {
     private let queue = DispatchQueue(label: "SideCast.video.send", qos: .userInteractive)
     private let connection: NWConnection
     private var sealer: FrameSealer
-    private let pending = Atomic<Int>(0)
-    private let failed = Atomic<Bool>(false)
+    private let pending = ManagedAtomic<Int>(0)
+    private let failed = ManagedAtomic<Bool>(false)
     /// Called once on the main queue if the connection fails.
     var onFailure: (@MainActor () -> Void)?
 
@@ -68,16 +68,16 @@ nonisolated final class VideoStreamSender: @unchecked Sendable {
     /// Thread-safe.
     func send(_ message: VideoMessage) {
         guard !isFailed else { return }
-        pending.add(1, ordering: .relaxed)
+        pending.wrappingIncrement(ordering: .relaxed)
         queue.async { [self] in
             guard let sealed = try? sealer.seal(message.encoded()) else {
-                pending.subtract(1, ordering: .relaxed)
+                pending.wrappingDecrement(ordering: .relaxed)
                 return
             }
             var length = UInt32(sealed.count).bigEndian
             let wire = Data(bytes: &length, count: 4) + sealed
             connection.send(content: wire, completion: .contentProcessed { [weak self] error in
-                self?.pending.subtract(1, ordering: .relaxed)
+                self?.pending.wrappingDecrement(ordering: .relaxed)
                 if error != nil { self?.fail() }
             })
         }

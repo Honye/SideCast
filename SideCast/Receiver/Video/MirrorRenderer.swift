@@ -16,7 +16,7 @@ import AppKit
 #endif
 import Foundation
 import os
-import Synchronization
+import Atomics
 
 nonisolated final class MirrorRenderer: @unchecked Sendable {
     let layer: AVSampleBufferDisplayLayer
@@ -26,14 +26,14 @@ nonisolated final class MirrorRenderer: @unchecked Sendable {
     var onSize: (@MainActor (CGSize) -> Void)?
 
     // The 27.2 SDK deprecates these calls in favour of AVSampleBufferVideoRenderer.Receiver, but
-    // that API's symbols differ between 27.0 and 27.2 (the app crashed at launch on iOS 27.0), so
-    // the long-standing calls stay until the minimum system is 27.2.
+    // that API doesn't exist before 27 (and its symbols even differ between 27.0 and 27.2: the
+    // app crashed at launch on iOS 27.0). The receiver supports iOS 17, so these calls stay.
     private let renderer: AVSampleBufferVideoRenderer
     private let lock = NSLock()
     private var format: CMVideoFormatDescription?
     private var waitingForKeyframe = true
     private var lastKeyframeRequest = Date.distantPast
-    private let renderedCount = Atomic<Int>(0)
+    private let renderedCount = ManagedAtomic<Int>(0)
 
     var framesRendered: Int { renderedCount.load(ordering: .relaxed) }
 
@@ -75,7 +75,7 @@ nonisolated final class MirrorRenderer: @unchecked Sendable {
                 return true
             }
             if shown {
-                renderedCount.add(1, ordering: .relaxed)
+                renderedCount.wrappingIncrement(ordering: .relaxed)
             } else {
                 askForKeyframe()
             }

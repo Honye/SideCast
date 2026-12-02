@@ -10,13 +10,13 @@
 import AVFoundation
 import Foundation
 import os
-import Synchronization
+import Atomics
 
 /// Real-time side: pulls from the ring with simple buffering and drift handling.
 nonisolated final class PlaybackRenderer: @unchecked Sendable {
     let ring: FloatRingBuffer
     /// Frames to buffer before starting, and to aim for while playing.
-    let targetFrames = Atomic<Int>(2_400)
+    let targetFrames = ManagedAtomic<Int>(2_400)
     private var buffering = true
     private let scratch = UnsafeMutablePointer<Float>.allocate(capacity: 8_192 * 2)
 
@@ -98,27 +98,57 @@ final class AudioPlayer {
             return noErr
         }
         engine.attach(source)
-        try engine.connectNode(source, to: engine.mainMixerNode, format: format)
+        if #available(iOS 27, macOS 27, visionOS 27, *) {
+            try engine.connectNode(source, to: engine.mainMixerNode, format: format)
+        } else {
+            engine.connect(source, to: engine.mainMixerNode, format: format)
+        }
         engine.mainMixerNode.outputVolume = volume
         try engine.start()
         self.source = source
         isRunning = true
 #if !os(macOS)
-        // After an interruption (e.g. a phone call) resume when the system recommends it.
-        interruptionObserver = NotificationCenter.default.addObserver(
-            forName: AVAudioSession.resumptionRecommendationNotification,
-            object: session,
-            queue: .main
-        ) { [weak self] notification in
-            guard let context = notification.userInfo?[AVAudioSession.resumptionContextKey] as? AVAudioSession.ResumptionContext,
-                  context.recommendation == .shouldResume else { return }
-            MainActor.assumeIsolated {
-                try? AVAudioSession.sharedInstance().setActive(true)
-                try? self?.engine.start()
-            }
-        }
+        observeInterruptions(of: session)
 #endif
     }
+
+#if !os(macOS)
+    /// After an interruption (e.g. a phone call) resume when the system recommends it.
+    private func observeInterruptions(of session: AVAudioSession) {
+        if #available(iOS 27, visionOS 27, *) {
+            interruptionObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.resumptionRecommendationNotification,
+                object: session,
+                queue: .main
+            ) { [weak self] notification in
+                guard let context = notification.userInfo?[AVAudioSession.resumptionContextKey] as? AVAudioSession.ResumptionContext,
+                      context.recommendation == .shouldResume else { return }
+                MainActor.assumeIsolated { self?.resumeAfterInterruption() }
+            }
+        } else {
+            // Before iOS 27: the end of an interruption carries the "should resume" option.
+            interruptionObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.interruptionNotification,
+                object: session,
+                queue: .main
+            ) { [weak self] notification in
+                guard let info = notification.userInfo,
+                      let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                      AVAudioSession.InterruptionType(rawValue: rawType) == .ended,
+                      let rawOptions = info[AVAudioSessionInterruptionOptionKey] as? UInt,
+                      AVAudioSession.InterruptionOptions(rawValue: rawOptions).contains(.shouldResume)
+                else { return }
+                MainActor.assumeIsolated { self?.resumeAfterInterruption() }
+            }
+        }
+    }
+
+    private func resumeAfterInterruption() {
+        guard isRunning else { return }
+        try? AVAudioSession.sharedInstance().setActive(true)
+        try? engine.start()
+    }
+#endif
 
     func stop() {
         guard isRunning else { return }

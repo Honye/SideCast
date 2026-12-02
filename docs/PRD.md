@@ -54,8 +54,8 @@ SideCast 让附近的 iPad、iPhone、Vision Pro 或另一台 Mac 成为 Mac 的
 | 平台 | 角色 | 最低系统 |
 |---|---|---|
 | macOS | 发送端；同一 App 也可切换为接收模式 | macOS 27 |
-| iPadOS | 接收端 | iPadOS 27 |
-| iOS | 接收端 | iOS 27 |
+| iPadOS | 接收端 | iPadOS 17 |
+| iOS | 接收端 | iOS 17 |
 | visionOS | 接收端 | visionOS 27 |
 
 ### 3.2 分发渠道
