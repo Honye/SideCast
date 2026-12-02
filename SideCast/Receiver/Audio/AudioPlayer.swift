@@ -12,13 +12,29 @@ import Foundation
 import os
 import Atomics
 
-/// Real-time side: pulls from the ring with simple buffering and drift handling.
+/// Real-time side: pulls from the ring with buffering and drift handling.
+///
+/// Nothing is ever cut hard, since every jump in the waveform is heard as a click: playback fades
+/// out when the ring is about to run dry and fades in when it resumes, and a backlog is worked
+/// off by playing very slightly faster (≤ 1.6 %) rather than by skipping samples.
 nonisolated final class PlaybackRenderer: @unchecked Sendable {
+    static let maxFrames = 8_192
+    /// 2 ms at 48 kHz.
+    static let fadeFrames = 96
+
     let ring: FloatRingBuffer
     /// Frames to buffer before starting, and to aim for while playing.
     let targetFrames = ManagedAtomic<Int>(2_400)
+    /// Times playback ran dry and had to buffer again.
+    private let underrunCount = ManagedAtomic<Int>(0)
+    /// Set from another thread to discard what's buffered (a new stream); done on the render thread,
+    /// the ring's only reader.
+    private let flushRequested = ManagedAtomic<Bool>(false)
     private var buffering = true
-    private let scratch = UnsafeMutablePointer<Float>.allocate(capacity: 8_192 * 2)
+    private var catchingUp = false
+    private var fadeInDone = 0
+    private let scratch = UnsafeMutablePointer<Float>.allocate(capacity: maxFrames * 2)
+    private let stretch = UnsafeMutablePointer<Float>.allocate(capacity: (maxFrames + maxFrames / 64 + 1) * 2)
 
     init(ring: FloatRingBuffer) {
         self.ring = ring
@@ -26,37 +42,114 @@ nonisolated final class PlaybackRenderer: @unchecked Sendable {
 
     deinit {
         scratch.deallocate()
+        stretch.deallocate()
+    }
+
+    var underruns: Int { underrunCount.load(ordering: .relaxed) }
+
+    func setTargetLatency(_ mode: AudioMode) {
+        // Low latency: ~25 ms of buffer; high quality: ~120 ms to absorb Wi-Fi jitter.
+        targetFrames.store(mode == .lowLatency ? 1_200 : 5_760, ordering: .relaxed)
+    }
+
+    /// Thread-safe: drops what's buffered and starts buffering again.
+    func flush() {
+        flushRequested.store(true, ordering: .releasing)
     }
 
     func render(frameCount: Int, bufferList: UnsafeMutablePointer<AudioBufferList>) {
         let buffers = UnsafeMutableAudioBufferListPointer(bufferList)
-        let frames = min(frameCount, 8_192)
+        let frames = min(frameCount, Self.maxFrames)
         let target = targetFrames.load(ordering: .relaxed)
-        var available = ring.available / 2
+        let fade = Self.fadeFrames
 
+        if flushRequested.exchange(false, ordering: .acquiring) {
+            ring.skip(ring.available)
+            buffering = true
+            catchingUp = false
+        }
+        let available = ring.available / 2
         if buffering && available >= target {
             buffering = false
+            fadeInDone = 0
         }
+
         var got = 0
         if !buffering {
-            // Clock drift / burst: if far above target, drop a little each callback.
-            let excess = available - target - frames
-            if excess > target / 2 + 480 {
-                let drop = min(excess, max(frames / 16, 1))
-                ring.skip(drop * 2)
-                available -= drop
-            }
-            got = ring.read(into: scratch, count: frames * 2) / 2
-            if got < frames {
+            if available < frames + fade {
+                // About to run dry: play what's left (at most this callback's worth), fading it
+                // out, then buffer again.
+                got = ring.read(into: scratch, count: min(available, frames) * 2) / 2
+                rampOut(frames: got)
                 buffering = true
+                catchingUp = false
+                underrunCount.wrappingIncrement(ordering: .relaxed)
+            } else {
+                // A backlog (clock drift, or a burst after a stall) is played off slightly faster,
+                // with hysteresis so the speed doesn't flutter.
+                let excess = available - frames - target
+                if excess > target / 2 + 480 {
+                    catchingUp = true
+                } else if excess <= target / 4 {
+                    catchingUp = false
+                }
+                if catchingUp {
+                    let extra = max(1, frames / 64)
+                    let read = ring.read(into: stretch, count: (frames + extra) * 2) / 2
+                    Self.resample(stretch, frames: read, into: scratch, frames: frames)
+                } else {
+                    _ = ring.read(into: scratch, count: frames * 2)
+                }
+                got = frames
+            }
+            if fadeInDone < fade {
+                let count = min(got, fade - fadeInDone)
+                for frame in 0..<count {
+                    let gain = Float(fadeInDone + frame + 1) / Float(fade + 1)
+                    scratch[2 * frame] *= gain
+                    scratch[2 * frame + 1] *= gain
+                }
+                fadeInDone += count
             }
         }
 
         for index in 0..<buffers.count {
             guard let data = buffers[index].mData?.assumingMemoryBound(to: Float.self) else { continue }
             let channel = min(index, 1)
-            for frame in 0..<frames {
+            for frame in 0..<frameCount {
                 data[frame] = frame < got ? scratch[frame * 2 + channel] : 0
+            }
+        }
+    }
+
+    /// Fades the end of the `frames` in `scratch` down to silence.
+    private func rampOut(frames: Int) {
+        let count = min(frames, Self.fadeFrames)
+        let start = frames - count
+        for offset in 0..<count {
+            let gain = Float(count - offset) / Float(count + 1)
+            scratch[2 * (start + offset)] *= gain
+            scratch[2 * (start + offset) + 1] *= gain
+        }
+    }
+
+    /// Linear-interpolation resampling of interleaved stereo from `inFrames` to `outFrames`,
+    /// stepping `inFrames / outFrames` input frames per output frame so the next call continues
+    /// seamlessly from the following input frame.
+    static func resample(
+        _ input: UnsafePointer<Float>, frames inFrames: Int,
+        into output: UnsafeMutablePointer<Float>, frames outFrames: Int
+    ) {
+        guard inFrames > 1, outFrames > 0 else { return }
+        let step = Float(inFrames) / Float(outFrames)
+        for frame in 0..<outFrames {
+            let position = Float(frame) * step
+            let index = min(Int(position), inFrames - 2)
+            let t = position - Float(index)
+            for channel in 0..<2 {
+                let a = input[2 * index + channel]
+                let b = input[2 * (index + 1) + channel]
+                output[2 * frame + channel] = a + (b - a) * t
             }
         }
     }
@@ -78,8 +171,7 @@ final class AudioPlayer {
     }
 
     func setTargetLatency(_ mode: AudioMode) {
-        // Low latency: ~25 ms of buffer; high quality: ~120 ms to absorb Wi-Fi jitter.
-        renderer.targetFrames.store(mode == .lowLatency ? 1_200 : 5_760, ordering: .relaxed)
+        renderer.setTargetLatency(mode)
     }
 
     func start() throws {

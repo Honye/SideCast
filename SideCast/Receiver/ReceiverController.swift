@@ -308,7 +308,7 @@ final class ReceiverController {
         statsTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let receiver = self.audioReceiver else { return }
-                DebugTrace.write("rx packets=\(receiver.packetsReceived) lost=\(receiver.packetsLost) buffered=\(self.ring.available / 2) stream=\(self.currentStream?.codec.rawValue ?? "-") engine=\(self.player.isRunning) video=\(self.videoReceiver?.messagesReceived ?? 0) shown=\(self.mirrorRenderer.framesRendered)")
+                DebugTrace.write("rx packets=\(receiver.packetsReceived) lost=\(receiver.packetsLost) underruns=\(self.player.renderer.underruns) buffered=\(self.ring.available / 2) stream=\(self.currentStream?.codec.rawValue ?? "-") engine=\(self.player.isRunning) video=\(self.videoReceiver?.messagesReceived ?? 0) shown=\(self.mirrorRenderer.framesRendered)")
             }
         }
 #endif
@@ -335,7 +335,7 @@ final class ReceiverController {
             session.send(.pong(id: id))
         case .startStream(let config):
             guard session.id == audioSessionID else { return }
-            ring.skip(ring.available)
+            player.renderer.flush()
             player.setTargetLatency(config.codec == .opus ? .lowLatency : .highQuality)
             audioReceiver?.setStream(config)
             currentStream = config
