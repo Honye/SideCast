@@ -57,6 +57,28 @@ struct AudioCodecTests {
 }
 
 struct AudioPacketTests {
+    /// A datagram over the path MTU is split into IP fragments, and on Wi-Fi those are lost far
+    /// more often than whole packets (high quality audio was all noise on an iPad, 2026-12-03).
+    /// Every audio datagram must fit in the smallest MTU IPv6 allows, headers included.
+    @Test(arguments: [AudioCodecKind.pcm24, .opus])
+    func datagramsAreNeverFragmented(codec: AudioCodecKind) throws {
+        let key = SymmetricKey(size: .bits256)
+        let encoder = try makeEncoder(for: codec)
+        let frames = AudioWireFormat.framesPerPacket(for: codec)
+        var largest = 0
+        for chunk in 0..<50 {
+            // Full-scale noise: the hardest input for Opus.
+            var random = SystemRandomNumberGenerator()
+            let input = (0..<frames * 2).map { _ in Float.random(in: -1...1, using: &random) }
+            guard let payload = try input.withUnsafeBufferPointer({ try encoder.encode($0.baseAddress!) }) else { continue }
+            let header = AudioPacketHeader(codec: codec, streamID: 1, sequence: UInt32(chunk), position: UInt32(chunk * frames))
+            let datagram = try AudioPacket.seal(header: header, payload: payload, key: key)
+            largest = max(largest, datagram.count)
+        }
+        #expect(largest > 0)
+        #expect(largest + AudioWireFormat.ipOverhead <= AudioWireFormat.maxIPPacket, "\(codec): \(largest) byte datagrams")
+    }
+
     @Test func sealOpenRoundTripAndTamperDetection() throws {
         let key = SymmetricKey(size: .bits256)
         let header = AudioPacketHeader(codec: .opus, streamID: 7, sequence: 42, position: 20_160)

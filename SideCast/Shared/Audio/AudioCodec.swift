@@ -13,10 +13,17 @@ import Foundation
 nonisolated enum AudioWireFormat {
     static let sampleRate: Double = 48_000
     static let channels = 2
+    /// Largest IP packet an audio datagram may make. 1280 is the smallest MTU IPv6 allows, so
+    /// packets this size are never fragmented — on Wi-Fi a fragmented datagram is lost whenever
+    /// either fragment is, and some devices drop IPv6 fragments altogether, which turned high
+    /// quality audio into noise (test report, 2026-12-03).
+    static let maxIPPacket = 1_280
+    /// IPv6 (40) + UDP (8) headers.
+    static let ipOverhead = 48
 
     static func framesPerPacket(for codec: AudioCodecKind) -> Int {
         switch codec {
-        case .pcm24: 240   // 5 ms, 1440 bytes: fits in one UDP datagram
+        case .pcm24: 192   // 4 ms, 1152 bytes: a 1232 byte IPv6 packet
         case .opus: 480    // 10 ms
         }
     }
