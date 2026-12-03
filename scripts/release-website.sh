@@ -58,7 +58,9 @@ cat > "$WORK/ExportOptions.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-xcodebuild -exportArchive -quiet -archivePath "$ARCHIVE" \
+# The app uses iCloud key-value storage, so it needs a Developer ID provisioning profile;
+# let Xcode create or update it with the account signed in to Xcode.
+xcodebuild -exportArchive -quiet -allowProvisioningUpdates -archivePath "$ARCHIVE" \
     -exportOptionsPlist "$WORK/ExportOptions.plist" -exportPath "$WORK/export"
 APP="$WORK/export/SideCast.app"
 RESOURCES="$APP/Contents/Resources"
