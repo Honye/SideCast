@@ -25,3 +25,15 @@ struct LinkLabel: View {
         }
     }
 }
+
+extension LinkKind {
+    var title: Text? {
+        switch self {
+        case .wired: Text("Wired")
+        case .wifi: Text("Wi-Fi")
+        case .peerToPeer: Text("Peer-to-peer Wi-Fi")
+        case .local: Text("This device")
+        case .unknown: nil
+        }
+    }
+}

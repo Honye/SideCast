@@ -185,9 +185,9 @@ struct OnboardingView: View {
                 if rows.isEmpty {
                     StatusLine(.waiting, Text("Looking for devices…"))
                 } else {
-                    VStack(spacing: 8) {
+                    VStack(spacing: 10) {
                         ForEach(rows, id: \.device.id) { row in
-                            ReceiverRow(device: row.device, peer: row.peer)
+                            ReceiverRow(device: row.device, peer: row.peer, layout: .compact)
                         }
                     }
                     .padding(12)

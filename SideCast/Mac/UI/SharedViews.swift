@@ -11,68 +11,189 @@ import SwiftUI
 
 /// One nearby receiver: status, audio mode, connect / disconnect.
 struct ReceiverRow: View {
+    enum Layout {
+        /// Full labeled controls for wide containers (Settings window).
+        case regular
+        /// Compact single-row icon controls for narrower surfaces (menu bar, onboarding).
+        case compact
+    }
+
     @Environment(SenderController.self) private var sender
     let device: DeviceInfo
     /// Nil when the receiver is connected but not currently discovered.
     let peer: DiscoveredPeer?
+    var layout: Layout = .regular
+    var showsStatus = true
 
     var body: some View {
         let status = sender.status(for: device.id)
         HStack(spacing: 8) {
-            Image(systemName: device.platform.symbolName)
-                .frame(width: 20)
-                .foregroundStyle(status == .connected ? Color.accentColor : .secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Text(device.name)
-                        .lineLimit(1)
-                    if status == .connected && sender.isPremium(receiver: device.id) {
-                        Image(systemName: "checkmark.seal.fill")
-                            .foregroundStyle(.green)
-                            .font(.caption)
-                            .help(Text("Premium"))
-                    }
+            deviceIcon(status: status)
+            deviceIdentity(status: status)
+            Spacer(minLength: 6)
+            switch layout {
+            case .regular:
+                if status == .connected {
+                    audioModePicker
+                    MirrorMenu(receiverID: device.id)
                 }
+                regularConnectionButton(status: status)
+            case .compact:
                 HStack(spacing: 6) {
+                    if status == .connected {
+                        AudioModeMenu(receiverID: device.id)
+                        MirrorMenu(receiverID: device.id)
+                    }
+                    compactConnectionButton(status: status)
+                }
+            }
+        }
+    }
+
+    private func deviceIcon(status: LinkStatus) -> some View {
+        Image(systemName: device.platform.symbolName)
+            .frame(width: 20)
+            .foregroundStyle(status == .connected ? Color.accentColor : .secondary)
+    }
+
+    private func deviceIdentity(status: LinkStatus) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Text(device.name)
+                    .lineLimit(1)
+                if status == .connected && sender.isPremium(receiver: device.id) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .foregroundStyle(.green)
+                        .font(.caption)
+                        .help(Text("Premium"))
+                }
+                if !showsStatus, status == .connected,
+                   let link = sender.links[device.id], link != .unknown {
+                    LinkLabel(link: link)
+                        .labelStyle(.iconOnly)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .help(link.title ?? Text(""))
+                }
+            }
+            if showsStatus {
+                HStack(spacing: 5) {
                     StatusText(status: status)
-                    if status == .connected, let link = sender.links[device.id] {
+                    if status == .connected, let link = sender.links[device.id], link != .unknown {
+                        Text("·")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
                         LinkLabel(link: link)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .labelStyle(.titleAndIcon)
+                            .labelIconToTitleSpacing(3)
+                            .lineLimit(1)
                     }
                 }
+            } else if case .failed(let message) = status {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 4)
-            if status == .connected {
+        }
+    }
+
+    private var audioModePicker: some View {
+        Picker(selection: Binding(
+            get: { sender.audioMode(for: device.id) },
+            set: { sender.setAudioMode($0, for: device.id) }
+        )) {
+            Text("Low latency").tag(AudioMode.lowLatency)
+            Text("High quality").tag(AudioMode.highQuality)
+        } label: {
+            EmptyView()
+        }
+        .labelsHidden()
+        .fixedSize()
+        .controlSize(.small)
+        .accessibilityLabel(Text("Audio mode"))
+    }
+
+    @ViewBuilder
+    private func regularConnectionButton(status: LinkStatus) -> some View {
+        switch status {
+        case .connected, .connecting, .pairing:
+            Button("Disconnect") { sender.disconnect(device.id) }
+                .controlSize(.small)
+        case .available, .failed:
+            if let peer {
+                Button("Connect") { sender.connect(peer) }
+                    .controlSize(.small)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func compactConnectionButton(status: LinkStatus) -> some View {
+        switch status {
+        case .connected:
+            Button {
+                sender.disconnect(device.id)
+            } label: {
+                Image(systemName: "eject")
+                    .frame(width: 14)
+            }
+            .controlSize(.small)
+            .help(Text("Disconnect"))
+            .accessibilityLabel(Text("Disconnect"))
+        case .connecting, .pairing:
+            Button {
+                sender.disconnect(device.id)
+            } label: {
+                Image(systemName: "xmark")
+                    .frame(width: 14)
+            }
+            .controlSize(.small)
+            .help(Text("Disconnect"))
+            .accessibilityLabel(Text("Disconnect"))
+        case .available, .failed:
+            if let peer {
+                Button("Connect") { sender.connect(peer) }
+                    .controlSize(.small)
+            }
+        }
+    }
+}
+
+/// Compact icon menu for choosing a connected receiver's audio mode.
+struct AudioModeMenu: View {
+    @Environment(SenderController.self) private var sender
+    let receiverID: UUID
+
+    var body: some View {
+        let mode = sender.audioMode(for: receiverID)
+        Menu {
+            Section("Audio mode") {
                 Picker(selection: Binding(
-                    get: { sender.audioMode(for: device.id) },
-                    set: { sender.setAudioMode($0, for: device.id) }
+                    get: { sender.audioMode(for: receiverID) },
+                    set: { sender.setAudioMode($0, for: receiverID) }
                 )) {
-                    Text("Low latency").tag(AudioMode.lowLatency)
-                    Text("High quality").tag(AudioMode.highQuality)
+                    Label("Low latency", systemImage: "bolt.fill").tag(AudioMode.lowLatency)
+                    Label("High quality", systemImage: "waveform").tag(AudioMode.highQuality)
                 } label: {
                     EmptyView()
                 }
-                .labelsHidden()
-                .fixedSize()
-                .controlSize(.small)
-                .accessibilityLabel(Text("Audio mode"))
+                .pickerStyle(.inline)
             }
-            if status == .connected {
-                MirrorMenu(receiverID: device.id)
-            }
-            switch status {
-            case .connected, .connecting, .pairing:
-                Button("Disconnect") { sender.disconnect(device.id) }
-                    .controlSize(.small)
-            case .available, .failed:
-                if let peer {
-                    Button("Connect") { sender.connect(peer) }
-                        .controlSize(.small)
-                }
-            }
+        } label: {
+            Image(systemName: mode == .highQuality ? "waveform" : "bolt.fill")
+                .frame(width: 14)
         }
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .controlSize(.small)
+        .help(mode == .highQuality ? Text("Audio mode: High quality") : Text("Audio mode: Low latency"))
+        .accessibilityLabel(Text("Audio mode"))
+        .accessibilityValue(mode == .highQuality ? Text("High quality") : Text("Low latency"))
     }
 }
 
@@ -84,6 +205,14 @@ struct MirrorMenu: View {
     var body: some View {
         let current = sender.mirroredDisplay(for: receiverID)
         let extending = sender.isExtending(receiverID)
+        let isActive = extending || current != nil
+        let symbol = extending
+            ? "display.2"
+            : current == nil ? "rectangle.on.rectangle" : "rectangle.inset.filled.on.rectangle"
+        let statusDescription: Text = extending
+            ? Text("Extended display")
+            : current.map { Text("Mirroring \(MirrorDisplays.name(of: $0))") } ?? Text("Mirror screen")
+
         Menu {
             ForEach(MirrorDisplays.available) { display in
                 Toggle(isOn: Binding(
@@ -125,13 +254,15 @@ struct MirrorMenu: View {
                 }
             }
         } label: {
-            Image(systemName: extending ? "display.2" : current == nil ? "rectangle.on.rectangle" : "rectangle.inset.filled.on.rectangle")
+            Image(systemName: symbol)
+                .frame(width: 14)
+                .foregroundStyle(isActive ? Color.accentColor : .primary)
         }
         .menuIndicator(.hidden)
         .fixedSize()
         .controlSize(.small)
-        .help(extending ? Text("Extended display") : current.map { Text("Mirroring \(MirrorDisplays.name(of: $0))") } ?? Text("Mirror screen"))
-        .accessibilityLabel(Text("Screen mirroring"))
+        .help(statusDescription)
+        .accessibilityLabel(isActive ? statusDescription : Text("Screen mirroring"))
     }
 }
 
@@ -151,6 +282,7 @@ struct StatusText: View {
         .font(.caption)
         .foregroundStyle(.secondary)
         .lineLimit(2)
+        .fixedSize(horizontal: status == .connected, vertical: true)
     }
 }
 
@@ -242,7 +374,7 @@ struct WarningsView: View {
         let url: URL
 
         var body: some View {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 Label { text } icon: { Image(systemName: "exclamationmark.triangle.fill") }
                     .font(.callout)
                     .foregroundStyle(.orange)

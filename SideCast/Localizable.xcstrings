@@ -255,6 +255,26 @@
         }
       }
     },
+    "Audio mode: High quality": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音频模式：高音质"
+          }
+        }
+      }
+    },
+    "Audio mode: Low latency": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音频模式：低延迟"
+          }
+        }
+      }
+    },
     "Back": {
       "localizations": {
         "zh-Hans": {

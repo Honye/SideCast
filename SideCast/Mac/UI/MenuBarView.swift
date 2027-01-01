@@ -25,48 +25,57 @@ struct MenuBarView: View {
                 }
             }
 
-            WarningsView()
+            if sender.hasWarnings {
+                WarningsView()
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+            }
 
-            Section {
+            VStack(alignment: .leading, spacing: 8) {
+                SectionHeader(title: Text("Devices"))
                 if sender.receiverRows.isEmpty {
                     Text("Open SideCast on your iPad, iPhone or Vision Pro, or turn on receive mode on another Mac, to see it here.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(sender.receiverRows, id: \.device.id) { row in
+                            ReceiverRow(device: row.device, peer: row.peer, layout: .compact, showsStatus: false)
+                        }
+                    }
                 }
-                ForEach(sender.receiverRows, id: \.device.id) { row in
-                    ReceiverRow(device: row.device, peer: row.peer)
-                }
-            } header: {
-                SectionHeader(title: Text("Devices"))
             }
 
             Divider()
 
             AllAudioRow()
-            Section {
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionHeader(title: Text("Apps"))
                 if sender.visibleApps.isEmpty {
                     Text("Apps that play sound appear here.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(sender.visibleApps) { app in
-                            AppRowView(app: app)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(sender.visibleApps) { app in
+                                AppRowView(app: app)
+                            }
                         }
                     }
+                    .frame(maxHeight: 360)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(maxHeight: 360)
-                .fixedSize(horizontal: false, vertical: true)
-            } header: {
-                SectionHeader(title: Text("Apps"))
             }
 
             Divider()
             MenuFooter(openSettings: openSettings)
         }
-        .padding()
-        .frame(width: 380)
+        .padding(16)
+        .frame(width: 400)
     }
 }
 
