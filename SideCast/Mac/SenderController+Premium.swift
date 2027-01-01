@@ -65,8 +65,8 @@ extension SenderController {
         receiverPremium[id] == true
     }
 
-    static func loadAllAudioTarget() -> OutputTarget {
-        guard let data = UserDefaults.standard.data(forKey: RuntimeEnvironment.profiled("routing.freeTarget")),
+    static func loadAllAudioTarget(from defaults: UserDefaults = .standard) -> OutputTarget {
+        guard let data = defaults.data(forKey: RuntimeEnvironment.profiled("routing.freeTarget")),
               let target = try? JSONDecoder().decode(OutputTarget.self, from: data) else { return .systemDefault }
         return target
     }

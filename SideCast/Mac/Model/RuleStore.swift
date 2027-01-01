@@ -71,6 +71,40 @@ final class RuleStore {
         save()
     }
 
+    /// Resets the output target of matching rules to `.systemDefault`, keeping their volume and mute.
+    func resetTargetsToDefault(where predicate: (OutputTarget) -> Bool) {
+        let appKeys = rules.keys.filter { !$0.contains("#") }
+        let overrideKeys = rules.keys.filter { $0.contains("#") }
+        var changed = false
+
+        for key in appKeys {
+            guard var rule = rules[key], predicate(rule.target) else { continue }
+            rule.target = .systemDefault
+            if rule.isPassthrough {
+                rules.removeValue(forKey: key)
+            } else {
+                rules[key] = rule
+            }
+            changed = true
+        }
+
+        for key in overrideKeys {
+            guard var rule = rules[key], predicate(rule.target) else { continue }
+            rule.target = .systemDefault
+            let appID = String(key.prefix { $0 != "#" })
+            if rule.isPassthrough && rules[appID] == nil {
+                rules.removeValue(forKey: key)
+            } else {
+                rules[key] = rule
+            }
+            changed = true
+        }
+
+        if changed {
+            save()
+        }
+    }
+
     private func save() {
         if let data = try? JSONEncoder().encode(rules) {
             defaults.set(data, forKey: storageKey)

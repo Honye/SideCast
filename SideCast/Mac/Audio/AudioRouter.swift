@@ -64,15 +64,19 @@ final class AudioRouter {
 
     private var taps: [String: ProcessTap] = [:]
     private var engines: [RouteTarget: DestinationEngine] = [:]
-    private var lastUnits: [RouteUnit] = []
+    private var lastUnits: [RouteUnit]?
     private var lastDefaultDevice: String?
     /// A tap or destination failed: the same setup is tried again later, so a temporary error
     /// doesn't leave apps silent.
     private var retry = RetryBackoff()
 
+    func needsApply(_ units: [RouteUnit], defaultDeviceUID: String?, now: Date = Date()) -> Bool {
+        units.sorted { $0.key < $1.key } != lastUnits || defaultDeviceUID != lastDefaultDevice || retry.isDue(at: now)
+    }
+
     func apply(_ units: [RouteUnit], defaultDeviceUID: String?, now: Date = Date()) {
         let units = units.sorted { $0.key < $1.key }
-        guard units != lastUnits || defaultDeviceUID != lastDefaultDevice || retry.isDue(at: now) else { return }
+        guard needsApply(units, defaultDeviceUID: defaultDeviceUID, now: now) else { return }
         lastUnits = units
         lastDefaultDevice = defaultDeviceUID
         lastError = nil
@@ -129,7 +133,7 @@ final class AudioRouter {
 
     /// Forces the next `apply` to reconfigure, e.g. after a receiver's sink changed.
     func invalidate() {
-        lastUnits = []
+        lastUnits = nil
     }
 
     func takePeak(for key: String) -> Float? {
@@ -145,13 +149,16 @@ final class AudioRouter {
         }
         engines = [:]
         taps = [:]
-        lastUnits = []
+        lastUnits = nil
         retry.recordSuccess()
     }
 
     private func configure(_ target: RouteTarget, members: [DestinationEngine.Member], defaultDeviceUID: String?) {
         guard !members.isEmpty else {
-            engines.removeValue(forKey: target)?.stop()
+            if let engine = engines.removeValue(forKey: target) {
+                engine.stop()
+                DebugTrace.write("destination stopped \(target)")
+            }
             return
         }
         let output: DestinationEngine.Output

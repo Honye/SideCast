@@ -101,6 +101,7 @@ extension SenderController {
     /// Test profiles share the driver with the main copy of SideCast and leave it alone,
     /// unless a debug build is started with SIDECAST_SYSTEM_DEVICES=1.
     static var publishesSystemDevices: Bool {
+        guard !RuntimeEnvironment.isRunningTests else { return false }
 #if DEBUG
         if ProcessInfo.processInfo.environment["SIDECAST_SYSTEM_DEVICES"] == "1" { return true }
 #endif
@@ -142,15 +143,15 @@ extension SenderController {
 
     private static var systemOutputMemoryKey: String { RuntimeEnvironment.profiled("systemDevices.outputMemory") }
 
-    static func loadSystemOutputMemory() -> SystemOutputMemory {
-        guard let data = UserDefaults.standard.data(forKey: systemOutputMemoryKey),
+    static func loadSystemOutputMemory(from defaults: UserDefaults = .standard) -> SystemOutputMemory {
+        guard let data = defaults.data(forKey: systemOutputMemoryKey),
               let memory = try? JSONDecoder().decode(SystemOutputMemory.self, from: data) else { return SystemOutputMemory() }
         return memory
     }
 
     private func saveSystemOutputMemory() {
         if let data = try? JSONEncoder().encode(systemOutputMemory) {
-            UserDefaults.standard.set(data, forKey: Self.systemOutputMemoryKey)
+            defaults.set(data, forKey: Self.systemOutputMemoryKey)
         }
     }
 }

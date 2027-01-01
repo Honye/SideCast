@@ -49,8 +49,8 @@ final class SenderController {
     private(set) var capturedSilenceSuspected = false
     /// Real sound has been captured, so system audio recording is allowed. macOS has no API to
     /// ask; remembered across launches.
-    private(set) var audioCaptureConfirmed = UserDefaults.standard.bool(forKey: RuntimeEnvironment.profiled("permissions.audioCaptureConfirmed")) {
-        didSet { UserDefaults.standard.set(audioCaptureConfirmed, forKey: RuntimeEnvironment.profiled("permissions.audioCaptureConfirmed")) }
+    private(set) var audioCaptureConfirmed: Bool {
+        didSet { defaults.set(audioCaptureConfirmed, forKey: RuntimeEnvironment.profiled("permissions.audioCaptureConfirmed")) }
     }
 #if DEBUG
     private(set) var debugLines: [String] = []
@@ -64,10 +64,10 @@ final class SenderController {
     private(set) var premiumRequired: Set<String> = []
     /// Where the sound of apps without their own setting goes (FR-ROUTE-03). The only route an
     /// unpaid receiver can take.
-    var allAudioTarget: OutputTarget = SenderController.loadAllAudioTarget() {
+    var allAudioTarget: OutputTarget {
         didSet {
             if let data = try? JSONEncoder().encode(allAudioTarget) {
-                UserDefaults.standard.set(data, forKey: RuntimeEnvironment.profiled("routing.freeTarget"))
+                defaults.set(data, forKey: RuntimeEnvironment.profiled("routing.freeTarget"))
             }
             applyRoutes()
         }
@@ -86,11 +86,11 @@ final class SenderController {
     @ObservationIgnored var systemDevices: [UUID: AudioObjectID] = [:]
     /// Each receiver's gain from its output device's volume and mute.
     @ObservationIgnored var systemDeviceGains: [UUID: Float] = [:]
-    @ObservationIgnored var systemOutputMemory = SenderController.loadSystemOutputMemory()
+    @ObservationIgnored var systemOutputMemory: SystemOutputMemory
     @ObservationIgnored var volumeListeners: [AudioObjectID: AudioObjectPropertyListenerBlock] = [:]
 
     /// Audio mode per receiver (FR-MODE-01), remembered across launches (FR-MODE-04).
-    private(set) var audioModes: [UUID: AudioMode] = SenderController.loadAudioModes()
+    private(set) var audioModes: [UUID: AudioMode]
 
     // MARK: Screen mirroring (FR-SCREEN, see SenderController+Mirroring.swift)
 
@@ -115,6 +115,7 @@ final class SenderController {
     @ObservationIgnored var inputPermissionRequested = false
     @ObservationIgnored var lastRemoteInputStatus: RemoteInputStatus?
 
+    @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored private let router = AudioRouter()
     @ObservationIgnored private var audioPorts: [UUID: UInt16] = [:]
     @ObservationIgnored private var streams: [UUID: RemoteAudioStream] = [:]
@@ -127,15 +128,24 @@ final class SenderController {
     @ObservationIgnored private var pollTimer: Timer?
     @ObservationIgnored private var listeners: [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
 
-    init() {
-        identity = IdentityStore.loadOrCreate(role: .sender)
-        trustStore = TrustStore()
+    init(
+        identity: LocalIdentity = IdentityStore.loadOrCreate(role: .sender),
+        defaults: UserDefaults = .standard
+    ) {
+        self.defaults = defaults
+        self.identity = identity
+        trustStore = TrustStore(defaults: defaults)
         node = NetworkNode(identity: identity)
         accountDirectory = AccountDeviceDirectory(
             store: RuntimeEnvironment.usesICloud ? ICloudKeyValueStore() : InMemoryKeyValueStore(account: .init()),
             identity: identity
         )
-        ruleStore = RuleStore()
+        ruleStore = RuleStore(defaults: defaults)
+        audioCaptureConfirmed = defaults.bool(forKey: RuntimeEnvironment.profiled("permissions.audioCaptureConfirmed"))
+        allAudioTarget = SenderController.loadAllAudioTarget(from: defaults)
+        systemOutputMemory = SenderController.loadSystemOutputMemory(from: defaults)
+        audioModes = SenderController.loadAudioModes(from: defaults)
+        advancedMode = defaults.bool(forKey: RuntimeEnvironment.profiled("routing.advanced"))
         router.sinkProvider = { [weak self] id in self?.streams[id] }
         trustStore.accountTrust = { [accountDirectory] device, key in accountDirectory.contains(device, identityKey: key) }
     }
@@ -155,6 +165,7 @@ final class SenderController {
         }
         node.start()
         accountDirectory.start()
+        resetDisconnectedReceiverTargets()
         startAudioMonitoring()
         Log.app.info("Sender started as \(self.identity.device.name, privacy: .public)")
     }
@@ -294,6 +305,26 @@ final class SenderController {
         resetRule(forKey: appID)
     }
 
+    /// Resets output targets pointing to a disconnected receiver back to system default.
+    func resetRoutesToDefault(forReceiver peerID: UUID) {
+        ruleStore.resetTargetsToDefault { $0 == .receiver(id: peerID) }
+        if allAudioTarget == .receiver(id: peerID) {
+            allAudioTarget = .systemDefault
+        }
+    }
+
+    /// Resets any persisted output targets pointing to receivers that are not connected.
+    func resetDisconnectedReceiverTargets() {
+        let connected = Set(connectedReceivers.map(\.id))
+        ruleStore.resetTargetsToDefault { target in
+            if case .receiver(let id) = target { return !connected.contains(id) }
+            return false
+        }
+        if case .receiver(let id) = allAudioTarget, !connected.contains(id) {
+            allAudioTarget = .systemDefault
+        }
+    }
+
     // Per-process-kind overrides (advanced mode).
 
     func hasOverride(_ group: ProcessGroup) -> Bool {
@@ -315,9 +346,9 @@ final class SenderController {
     }
 
     /// Advanced mode: per-process-kind rules inside an app (FR-ROUTE-10).
-    var advancedMode: Bool = UserDefaults.standard.bool(forKey: RuntimeEnvironment.profiled("routing.advanced")) {
+    var advancedMode: Bool {
         didSet {
-            UserDefaults.standard.set(advancedMode, forKey: RuntimeEnvironment.profiled("routing.advanced"))
+            defaults.set(advancedMode, forKey: RuntimeEnvironment.profiled("routing.advanced"))
             applyRoutes()
         }
     }
@@ -555,6 +586,7 @@ final class SenderController {
         playingKeys = playing
         if offline != offlineApps { offlineApps = offline }
         if needsPremium != premiumRequired { premiumRequired = needsPremium }
+        guard !RuntimeEnvironment.isRunningTests else { return }
         router.apply(units, defaultDeviceUID: defaultOutputUID)
         let message = router.lastError.map { _ in String(localized: "SideCast could not capture app audio. Check the permission in System Settings.") }
         if message != audioError { audioError = message }
@@ -567,7 +599,7 @@ final class SenderController {
     }
 
     @discardableResult
-    private func makeSession(transport: MessageTransport, isInitiator: Bool) -> PeerSession {
+    func makeSession(transport: MessageTransport, isInitiator: Bool) -> PeerSession {
         let session = PeerSession(identity: identity, trustStore: trustStore, transport: transport, isInitiator: isInitiator)
         session.onStateChange = { [weak self, weak session] state in
             guard let self, let session else { return }
@@ -608,19 +640,20 @@ final class SenderController {
             applyRoutes()
         case .closed(let error):
             sessions.removeAll { $0 === session }
-            if let peerID = session.peer?.id, !sessions.contains(where: { $0.peer?.id == peerID && $0.state == .ready }) {
+            let peerID = session.peer?.id ?? session.expectedPeerID
+            if let peerID, !sessions.contains(where: { $0.peer?.id == peerID && $0.state == .ready }) {
                 receiverPremium.removeValue(forKey: peerID)
                 premiumStatusReceived.remove(peerID)
                 readySince.removeValue(forKey: peerID)
-                premiumChanged()
-            }
-            if let peerID = session.peer?.id, !sessions.contains(where: { $0.peer?.id == peerID && $0.state == .ready }) {
                 streams.removeValue(forKey: peerID)?.stop()
                 audioPorts.removeValue(forKey: peerID)
+                resetRoutesToDefault(forReceiver: peerID)
                 router.invalidate()
+                premiumChanged()
+            } else {
+                applyRoutes()
             }
-            applyRoutes()
-            guard let peerID = session.peer?.id ?? session.expectedPeerID else { return }
+            guard let peerID else { return }
             if session.peerGoodbyeReason == GoodbyeReason.userDisconnected {
                 // Disconnected on the device: stay disconnected until someone connects again.
                 wantedReceivers.remove(peerID)
@@ -686,13 +719,13 @@ final class SenderController {
     func setAudioMode(_ mode: AudioMode, for receiverID: UUID) {
         audioModes[receiverID] = mode
         if let data = try? JSONEncoder().encode(audioModes.reduce(into: [String: AudioMode]()) { $0[$1.key.uuidString] = $1.value }) {
-            UserDefaults.standard.set(data, forKey: RuntimeEnvironment.profiled("audio.modes"))
+            defaults.set(data, forKey: RuntimeEnvironment.profiled("audio.modes"))
         }
         restartStream(for: receiverID)
     }
 
-    private static func loadAudioModes() -> [UUID: AudioMode] {
-        guard let data = UserDefaults.standard.data(forKey: RuntimeEnvironment.profiled("audio.modes")),
+    private static func loadAudioModes(from defaults: UserDefaults = .standard) -> [UUID: AudioMode] {
+        guard let data = defaults.data(forKey: RuntimeEnvironment.profiled("audio.modes")),
               let stored = try? JSONDecoder().decode([String: AudioMode].self, from: data) else { return [:] }
         return stored.reduce(into: [:]) { result, entry in
             if let id = UUID(uuidString: entry.key) { result[id] = entry.value }
